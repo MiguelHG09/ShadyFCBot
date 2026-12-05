@@ -1,0 +1,7 @@
+node_modules/
+data/
+models/*.gguf
+models/*.part
+runtime/
+Entrega_Drive/
+*.log

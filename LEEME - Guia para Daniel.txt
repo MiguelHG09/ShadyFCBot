@@ -1,0 +1,28 @@
+====================================================================
+  SHADY FC — GUÍA RÁPIDA DE USO (CERO CONOCIMIENTO TÉCNICO)
+====================================================================
+
+1. CÓMO ABRIR EL PROGRAMA:
+   - Dale doble clic a: "Iniciar ShadyFC (Sin Consola).vbs"
+     (También podés darle clic derecho -> Enviar a -> Escritorio para tener tu ícono).
+   - Se abrirá la ventana del Panel de Control de ShadyFC. No necesitás instalar nada.
+
+2. PROBAR Y AJUSTAR TUS RESPUESTAS PRIMERO:
+   - Entrá a "Guías y Promos": ahí editás tus precios, versiones Fan vs Jugador, envíos y promos del mes.
+   - Entrá a "Tono y Cierre": elegí si querés que responda como equipo de ShadyFC o diciendo que es IA, y escribí tus frases típicas.
+   - Entrá a "Simulador en Vivo": chateá con el bot para comprobar que responda exactamente como te gusta.
+
+3. RECIBIR ALERTAS CON VIBRACIÓN EN TU CELULAR:
+   - Descargá la app gratuita "ntfy" en App Store o Play Store (no pide cuenta ni correo).
+   - Tocá "+" en la app y pegá el código que sale en la pestaña "WhatsApp y Escudo" (ej. shadyfc-hn-9905-alertas).
+   - Cuando un cliente quiera comprar, te vibrará el celular con el resumen y al tocar la notificación te abrirá directo su chat en WhatsApp.
+
+4. CONECTAR TU WHATSAPP Y DEJAR LA PC BLOQUEADA (Win + L):
+   - En "WhatsApp y Escudo", tocá "Generar QR de Vinculación" y escanealo desde tu celular (Dispositivos vinculados).
+   - Tus grupos, contactos agendados y chats personales están protegidos y el bot jamás les responde.
+   - Podés bloquear tu PC con Win + L tranquilo: el monitor se apagará normal pero la PC no entrará a hibernar mientras el bot esté encendido.
+   - Si abrís un juego, el detector automático libera el 100% de tu tarjeta gráfica (RTX 3090) automáticamente.
+
+5. SI QUERÉS CERRAR TODO POR COMPLETO:
+   - Dale doble clic a "Detener ShadyFC.bat".
+====================================================================
