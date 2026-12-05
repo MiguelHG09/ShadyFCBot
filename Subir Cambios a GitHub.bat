@@ -3,17 +3,13 @@ title Publicar Nueva Version de ShadyFC en GitHub
 cd /d "%~dp0"
 
 echo ==============================================================
-echo   1. Incrementando version y compilando ShadyFC...
+echo   1. Subiendo version, compilando y firmando ShadyFC...
+echo      La primera vez instala dependencias y crea tu llave de firma.
 echo ==============================================================
-node -e "const fs=require('fs'); const p='version.json'; const v=JSON.parse(fs.readFileSync(p,'utf8')); const parts=v.version.split('.').map(Number); parts[2]=(parts[2]||0)+1; v.version=parts.join('.'); v.updatedAt=new Date().toISOString().slice(0,10); fs.writeFileSync(p, JSON.stringify(v,null,2)+'\n'); console.log('Nueva version:', v.version);"
-
-node scripts\sync-repo-config.cjs
-call npm run build
-if %errorlevel% neq 0 (
-    echo [ERROR] Fallo la compilacion.
-    pause
-    exit /b 1
-)
+node scripts\release.cjs bump
+if %errorlevel% neq 0 goto FAIL
+node scripts\release.cjs build
+if %errorlevel% neq 0 goto FAIL
 
 echo.
 echo ==============================================================
@@ -23,9 +19,17 @@ git add -A
 for /f "delims=" %%v in ('node -p "require('./version.json').version"') do set "NEW_VER=%%v"
 git commit -m "Release ShadyFC v%NEW_VER%"
 git push -u origin main
+if %errorlevel% neq 0 goto FAIL
 
 echo.
 echo ==============================================================
 echo   LISTO! Daniel ya puede darle 1 clic al boton "Actualizar"
 echo ==============================================================
 pause
+exit /b 0
+
+:FAIL
+echo.
+echo [ERROR] No se completo la publicacion. Revisa los mensajes de arriba.
+pause
+exit /b 1

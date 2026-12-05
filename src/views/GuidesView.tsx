@@ -196,12 +196,26 @@ export const GuidesView: React.FC<Props> = ({
     onChanged(guides, res.conflicts);
   };
 
+  const exampleGuides = guides.filter((g) => g.isExample);
+
   return (
     <>
+      {exampleGuides.length > 0 && (
+        <div
+          className="notice-bar"
+          style={{ marginBottom: 14, background: 'var(--warn-soft)', border: '1px solid var(--warn-border)', color: 'var(--warn-text)' }}
+        >
+          <span>
+            Las guías marcadas como <strong>Ejemplo</strong> tienen precios y datos inventados
+            {exampleGuides.some((g) => g.enabled) ? ' y hay alguna ACTIVA: el bot podría decírselos a un cliente.' : ' y están en pausa.'}{' '}
+            Editalas con tus datos reales (al guardar dejan de ser ejemplo) y recién ahí activalas.
+          </span>
+        </div>
+      )}
       <div className="capacity-bar-wrap">
         <div className="capacity-meter">
           <div className="capacity-meter-labels">
-            <span>Guias Activas Hoy</span>
+            <span>Guías activas hoy</span>
             <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--cobalt-text)' }}>
               {activeCount} / {maxActive}
             </span>
@@ -235,7 +249,7 @@ export const GuidesView: React.FC<Props> = ({
 
           <button className="btn btn-primary" onClick={openCreateModal}>
             <Plus size={15} />
-            Nueva Guia
+            Nueva guía
           </button>
         </div>
       </div>
@@ -244,7 +258,7 @@ export const GuidesView: React.FC<Props> = ({
         <div className="conflict-banner">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, color: 'var(--warn-text)' }}>
             <AlertTriangle size={18} />
-            Conflictos detectados entre guias ({conflicts.length})
+            Hay guías que se contradicen ({conflicts.length})
           </div>
 
           {conflicts.map((c) => (
@@ -279,6 +293,11 @@ export const GuidesView: React.FC<Props> = ({
               <div className="guide-top">
                 <div className="guide-title-row">
                   <span className="guide-title">{g.title}</span>
+                  {g.isExample && (
+                    <span className="tag tag-warn" title="Datos inventados: editala con tus datos reales antes de activarla">
+                      Ejemplo
+                    </span>
+                  )}
                   <span className="tag">{CATEGORY_LABELS[g.category] || g.category}</span>
                   {(g.scheduleStart || g.scheduleEnd) && (
                     <span className="tag tag-promo" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -291,19 +310,22 @@ export const GuidesView: React.FC<Props> = ({
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <label className="switch switch-green">
+                  <label className="switch switch-green" title={g.enabled ? 'El bot usa esta guía. Tocá para pausarla.' : 'El bot no usa esta guía. Tocá para activarla.'}>
                     <input
                       type="checkbox"
                       checked={g.enabled}
                       onChange={() => handleToggleGuide(g)}
+                      aria-label={g.enabled ? 'Pausar guía' : 'Activar guía'}
                     />
                     <span className="switch-track" />
                   </label>
+                  <span className="guide-switch-label">{g.enabled ? 'Activa' : 'En pausa'}</span>
 
-                  <button className="btn btn-sm" onClick={() => openEditModal(g)}>
+                  <button className="btn btn-sm" onClick={() => openEditModal(g)} title="Editar guía" aria-label="Editar guía">
                     <Edit3 size={13} />
+                    Editar
                   </button>
-                  <button className="btn btn-sm btn-danger" onClick={() => handleDeleteGuide(g)}>
+                  <button className="btn btn-sm btn-danger" onClick={() => handleDeleteGuide(g)} title="Borrar guía" aria-label="Borrar guía">
                     <Trash2 size={13} />
                   </button>
                 </div>
@@ -331,7 +353,7 @@ export const GuidesView: React.FC<Props> = ({
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="card-header">
               <div className="card-title">
-                {editingId ? 'Editar Guia' : 'Nueva Guia ShadyFC'}
+                {editingId ? 'Editar guía' : 'Nueva guía'}
               </div>
               <button className="btn btn-sm" onClick={() => setModalOpen(false)}>
                 <X size={15} />
@@ -440,7 +462,7 @@ export const GuidesView: React.FC<Props> = ({
                   Cancelar
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={saving}>
-                  {saving ? 'Guardando...' : 'Guardar Guia'}
+                  {saving ? 'Guardando...' : 'Guardar guía'}
                 </button>
               </div>
             </form>

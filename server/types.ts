@@ -8,6 +8,8 @@ export type GuideCategory = 'productos' | 'precios' | 'envios' | 'pagos' | 'prom
 
 export interface AppSettings {
   botEnabled: boolean;
+  /** Modo práctica: el bot NO le contesta a los clientes; manda su sugerencia a tus alertas. */
+  practiceMode: boolean;
   agentRoleMode: AgentRoleMode;
 
   // Motor IA Híbrido
@@ -39,6 +41,8 @@ export interface AppSettings {
   silenceOnBareGreeting: boolean;
   debounceSeconds: number;
   maxAutoRepliesPerChat: number;
+  /** Horas sin actividad del bot/Daniel tras las que un chat en pausa (handoff o control manual) vuelve al bot. 0 = nunca. */
+  sessionResumeHours: number;
 
   // Estilo Gorgias: Identidad, Tono y Handoff
   transparencyMode: TransparencyMode;
@@ -62,6 +66,8 @@ export interface AppSettings {
 
   // Actualizaciones remotas (GitHub repo ej: "usuario/shadyfc-chatbot")
   updateRepoUrl: string;
+  /** Clave de solo lectura de GitHub, solo si el repositorio es privado. */
+  updateAccessToken: string;
 }
 
 export interface GuideCard {
@@ -77,6 +83,8 @@ export interface GuideCard {
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
+  /** Guia de ejemplo que trae la app (datos inventados). Deja de serlo cuando Daniel la edita. */
+  isExample: boolean;
 }
 
 export interface GuideConflict {
@@ -111,7 +119,11 @@ export interface ActivityLogItem {
     | 'handoff_unknown'
     | 'ignored_personal'
     | 'ignored_ambiguous'
-    | 'ignored_takeover';
+    | 'ignored_takeover'
+    | 'ignored_media'
+    | 'handoff_media'
+    | 'practice'
+    | 'failed';
   matchedGuides: string[];
   outgoingText: string;
   engineUsed: string;

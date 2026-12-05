@@ -3,9 +3,9 @@ title Empaquetador ShadyFC para Drive y Updates
 cd /d "%~dp0"
 
 echo ==============================================================
-echo   Compilando ultima version de ShadyFC...
+echo   Compilando y firmando ultima version de ShadyFC...
 echo ==============================================================
-call npm run build
+node scripts\release.cjs build
 if %errorlevel% neq 0 (
     echo [ERROR] Fallo la compilacion.
     pause
@@ -30,6 +30,9 @@ xcopy /e /i /y /q "%~dp0dist-public" "%STAGE_FULL%\dist-public" >nul
 xcopy /e /i /y /q "%~dp0public" "%STAGE_FULL%\public" >nul
 xcopy /e /i /y /q "%~dp0runtime" "%STAGE_FULL%\runtime" >nul
 copy /y "%~dp0version.json" "%STAGE_FULL%\" >nul
+copy /y "%~dp0release-manifest.json" "%STAGE_FULL%\" >nul
+copy /y "%~dp0release-manifest.sig" "%STAGE_FULL%\" >nul
+copy /y "%~dp0Actualizar ShadyFC.bat" "%STAGE_FULL%\" >nul
 copy /y "%~dp0Abrir ShadyFC.vbs" "%STAGE_FULL%\" >nul
 copy /y "%~dp0Detener ShadyFC.bat" "%STAGE_FULL%\" >nul
 copy /y "%~dp0LEEME - Guia para Daniel.txt" "%STAGE_FULL%\" >nul
@@ -45,6 +48,10 @@ copy /y "%~dp0dist-server\server.cjs" "%STAGE_UPD%\dist-server\" >nul
 xcopy /e /i /y /q "%~dp0dist-public" "%STAGE_UPD%\dist-public" >nul
 xcopy /e /i /y /q "%~dp0public" "%STAGE_UPD%\public" >nul
 copy /y "%~dp0version.json" "%STAGE_UPD%\" >nul
+copy /y "%~dp0release-manifest.json" "%STAGE_UPD%\" >nul
+copy /y "%~dp0release-manifest.sig" "%STAGE_UPD%\" >nul
+copy /y "%~dp0Actualizar ShadyFC.bat" "%STAGE_UPD%\" >nul
+copy /y "%~dp0LEEME - Guia para Daniel.txt" "%STAGE_UPD%\" >nul
 copy /y "%~dp0Abrir ShadyFC.vbs" "%STAGE_UPD%\" >nul
 copy /y "%~dp0Detener ShadyFC.bat" "%STAGE_UPD%\" >nul
 

@@ -8,10 +8,15 @@ import {
   LogOut,
   QrCode,
   RefreshCw,
+  Search,
   Shield,
   Trash2,
+  TriangleAlert,
   UserPlus,
 } from 'lucide-react';
+
+const newPrivateNtfyTopic = () =>
+  `shadyfc-alertas-${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 import {
   apiRequest,
   type AppSettings,
@@ -55,6 +60,47 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
 
   const [newContactPhone, setNewContactPhone] = useState('');
   const [newContactLabel, setNewContactLabel] = useState('');
+  const [contactFilter, setContactFilter] = useState('');
+  const [behaviorDraft, setBehaviorDraft] = useState({
+    debounceSeconds: settings.debounceSeconds,
+    maxAutoRepliesPerChat: settings.maxAutoRepliesPerChat,
+    sessionResumeHours: settings.sessionResumeHours,
+  });
+
+  const filteredContacts = contactFilter.trim()
+    ? protectedContacts.filter((c) =>
+        `${c.label} ${c.jidOrPhone}`.toLowerCase().includes(contactFilter.trim().toLowerCase())
+      )
+    : protectedContacts;
+
+  const runSafely = async (fn: () => Promise<void>, fallback: string) => {
+    try {
+      await fn();
+    } catch (err) {
+      showNotice('error', err instanceof Error ? err.message : fallback);
+    }
+  };
+
+  const handleSaveBehavior = () =>
+    runSafely(async () => {
+      await onUpdateSettings({
+        debounceSeconds: Number(behaviorDraft.debounceSeconds),
+        maxAutoRepliesPerChat: Number(behaviorDraft.maxAutoRepliesPerChat),
+        sessionResumeHours: Number(behaviorDraft.sessionResumeHours),
+      });
+      showNotice('ok', 'Comportamiento del bot guardado.');
+    }, 'No se pudo guardar');
+
+  const handleSaveNtfyTopic = () =>
+    runSafely(async () => {
+      const clean = ntfyTopicDraft.trim();
+      if (!/^[-_A-Za-z0-9]{6,64}$/.test(clean)) {
+        showNotice('error', 'El canal ntfy solo admite letras, números, guiones y guión bajo (6 a 64).');
+        return;
+      }
+      await onUpdateSettings({ ntfyTopic: clean });
+      showNotice('ok', 'Canal ntfy guardado. Suscribite a este mismo canal en la app ntfy del celular.');
+    }, 'No se pudo guardar el canal');
 
   useEffect(() => {
     const timer = setTimeout(async () => {
@@ -75,7 +121,7 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
       storePhone: waPhone.replace(/[^\d]/g, ''),
       waMePrefillText: waText,
     });
-    showNotice('ok', 'Enlace wa.me guardado.');
+    showNotice('ok', 'Link guardado.');
   };
 
   const handleCopyLink = async () => {
@@ -84,27 +130,31 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
     showNotice('ok', 'Enlace copiado al portapapeles.');
   };
 
-  const handleConnectQr = async () => {
-    await apiRequest('/api/whatsapp/connect', { method: 'POST' });
-    await onRefreshStatus();
-  };
+  const handleConnectQr = () =>
+    runSafely(async () => {
+      await apiRequest('/api/whatsapp/connect', { method: 'POST' });
+      await onRefreshStatus();
+    }, 'No se pudo generar el QR');
 
-  const handleDisconnect = async () => {
-    await apiRequest('/api/whatsapp/disconnect', { method: 'POST' });
-    await onRefreshStatus();
-  };
+  const handleDisconnect = () =>
+    runSafely(async () => {
+      await apiRequest('/api/whatsapp/disconnect', { method: 'POST' });
+      await onRefreshStatus();
+    }, 'No se pudo pausar la conexión');
 
   const handleUnlinkSwitchNumber = async () => {
     if (
       !window.confirm(
-        'Desvincular el telefono actual para conectar otro numero o WhatsApp Business? Tus guias no se borraran.'
+        '¿Desconectar este celular para conectar otro número? Tus guías y ajustes no se borran.'
       )
     ) {
       return;
     }
-    await apiRequest('/api/whatsapp/unlink', { method: 'POST' });
-    await onRefreshStatus();
-    showNotice('ok', 'Numero desvinculado.');
+    await runSafely(async () => {
+      await apiRequest('/api/whatsapp/unlink', { method: 'POST' });
+      await onRefreshStatus();
+      showNotice('ok', 'Celular desconectado. Ya podés conectar otro número.');
+    }, 'No se pudo desvincular');
   };
 
   const handleLoadGroups = async () => {
@@ -117,6 +167,8 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
       if (res.groups.length === 0) {
         showNotice('error', 'No se encontraron grupos o WhatsApp no esta conectado.');
       }
+    } catch (err) {
+      showNotice('error', err instanceof Error ? err.message : 'No se pudieron cargar los grupos');
     } finally {
       setLoadingGroups(false);
     }
@@ -131,24 +183,28 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
       });
       const res = await apiRequest<{
         directWhatsappSent: boolean;
+        directWhatsappNote: string;
         ntfyOk: boolean;
         ntfyError: string;
         whatsappGroupSent: boolean;
+        whatsappGroupNote: string;
       }>('/api/notifications/test', { method: 'POST' });
 
       const parts: string[] = [];
       if (res.directWhatsappSent) parts.push('WhatsApp Personal');
       if (res.whatsappGroupSent) parts.push('Grupo de WhatsApp');
       if (res.ntfyOk) parts.push('ntfy');
+      const notes = [res.directWhatsappNote, res.whatsappGroupNote, res.ntfyOk ? '' : res.ntfyError]
+        .filter(Boolean)
+        .join(' ');
 
       if (parts.length > 0) {
-        showNotice('ok', `Alerta de prueba enviada por: ${parts.join(' + ')}.`);
+        showNotice('ok', `Alerta de prueba enviada por: ${parts.join(' + ')}. ${notes}`.trim());
       } else {
-        showNotice(
-          'error',
-          'Vincula primero el WhatsApp Business (o activa ntfy) para enviar la alerta de prueba.'
-        );
+        showNotice('error', `No salió ninguna alerta. ${notes}`.trim());
       }
+    } catch (err) {
+      showNotice('error', err instanceof Error ? err.message : 'No se pudo enviar la prueba');
     } finally {
       setTestingAlert(false);
     }
@@ -174,12 +230,13 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
     }
   };
 
-  const handleRemoveProtectedContact = async (id: string) => {
-    await apiRequest(`/api/protected-contacts/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    });
-    await onRefreshContacts();
-  };
+  const handleRemoveProtectedContact = (id: string) =>
+    runSafely(async () => {
+      await apiRequest(`/api/protected-contacts/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      await onRefreshContacts();
+    }, 'No se pudo quitar el contacto');
 
   return (
     <>
@@ -188,7 +245,7 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
           <div className="card-header">
             <div className="card-title">
               <QrCode size={18} color="#219653" />
-              Conexion WhatsApp
+              Conexión con WhatsApp
             </div>
             <span className={`tag ${whatsapp.state === 'connected' ? 'tag-ok' : 'tag-warn'}`}>
               {whatsapp.state === 'connected'
@@ -214,16 +271,18 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
                 fontSize: '0.88rem',
               }}
             >
-              Linea activa: +{whatsapp.connectedPhone} ({whatsapp.connectedName})
+              Conectado a +{whatsapp.connectedPhone} ({whatsapp.connectedName}). El bot ya puede leer y contestar.
             </div>
           ) : whatsapp.state === 'qr_ready' && whatsapp.qrDataUrl ? (
             <div style={{ textAlign: 'center', margin: '8px 0 14px' }}>
               <div className="qr-frame">
                 <img src={whatsapp.qrDataUrl} alt="QR WhatsApp" width={220} height={220} />
-                <span style={{ fontSize: '0.76rem', fontWeight: 700 }}>
-                  WhatsApp - Dispositivos vinculados - Vincular
-                </span>
               </div>
+              <ol className="steps-list">
+                <li>Abrí WhatsApp en el celular de la tienda.</li>
+                <li>Tocá los tres puntos (o Configuración) → <strong>Dispositivos vinculados</strong>.</li>
+                <li>Tocá <strong>Vincular un dispositivo</strong> y apuntá la cámara a este código.</li>
+              </ol>
             </div>
           ) : (
             <div
@@ -237,7 +296,7 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
                 color: 'var(--text-secondary)',
               }}
             >
-              Sin sesion activa. Presiona Generar QR cuando quieras vincular el celular.
+              WhatsApp no está conectado. Tocá "Conectar WhatsApp" y te va a salir un código para escanear con el celular de la tienda.
               {whatsapp.lastError && (
                 <div style={{ color: 'var(--danger-text)', marginTop: 6 }}>
                   {whatsapp.lastError}
@@ -250,17 +309,17 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
             {whatsapp.state !== 'connected' ? (
               <button className="btn btn-primary" onClick={handleConnectQr}>
                 <QrCode size={15} />
-                Generar QR
+                Conectar WhatsApp
               </button>
             ) : (
               <button className="btn" onClick={handleDisconnect}>
-                Pausar Conexion
+                Pausar conexión
               </button>
             )}
 
             <button className="btn btn-danger" onClick={handleUnlinkSwitchNumber}>
               <LogOut size={15} />
-              Desvincular / Cambiar Numero
+              Desconectar / cambiar de número
             </button>
           </div>
         </div>
@@ -269,12 +328,12 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
           <div className="card-header">
             <div className="card-title">
               <Link2 size={18} color="#3b7ff0" />
-              Enlace wa.me para @shadyfc.hn
+              Link de WhatsApp para tu Instagram
             </div>
           </div>
 
           <div className="field">
-            <label>Numero de tienda (con codigo de pais)</label>
+            <label>Número de la tienda (con 504 adelante)</label>
             <input
               className="input mono-input"
               value={waPhone}
@@ -312,7 +371,7 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <button className="btn btn-primary btn-sm" onClick={handleCopyLink}>
               <Copy size={14} />
-              Copiar Link
+              Copiar link
             </button>
             <button className="btn btn-sm" onClick={handleSaveWaMe}>
               Guardar
@@ -325,7 +384,7 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
                 style={{ textDecoration: 'none' }}
               >
                 <Download size={14} />
-                Descargar QR
+                Descargar código QR
               </a>
             )}
           </div>
@@ -337,12 +396,12 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
           <div className="card-header">
             <div className="card-title">
               <Shield size={18} color="#3b7ff0" />
-              Escudo de Privacidad ({settings.ownerName})
+              Chats personales (el bot no los toca)
             </div>
           </div>
 
           <div className="field">
-            <label>Modo de linea</label>
+            <label>Cómo se usa este número</label>
             <select
               className="select"
               value={settings.lineSharingMode}
@@ -353,16 +412,19 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
               }
             >
               <option value="shared_personal">
-                Numero Compartido (Personal + Tienda ShadyFC)
+                Es mi número personal y también el de la tienda
               </option>
               <option value="dedicated_store">
-                Numero Exclusivo de Tienda
+                Es un número solo para la tienda
               </option>
             </select>
           </div>
 
           <div className="toggle-row">
-            <span className="toggle-row-title">Ignorar contactos guardados en agenda</span>
+            <span className="toggle-row-title">
+              No contestarle a los contactos guardados en tu agenda
+              <span className="toggle-row-hint">Familia, amigos y conocidos los atendés vos.</span>
+            </span>
             <label className="switch switch-green">
               <input
                 type="checkbox"
@@ -374,7 +436,25 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
           </div>
 
           <div className="toggle-row">
-            <span className="toggle-row-title">Silencio ante un "Hola" seco sin contexto</span>
+            <span className="toggle-row-title">
+              No contestar en chats que ya tenías antes de conectar
+              <span className="toggle-row-hint">El bot solo atiende conversaciones nuevas.</span>
+            </span>
+            <label className="switch switch-green">
+              <input
+                type="checkbox"
+                checked={settings.ignorePreexistingChats}
+                onChange={(e) => onUpdateSettings({ ignorePreexistingChats: e.target.checked })}
+              />
+              <span className="switch-track" />
+            </label>
+          </div>
+
+          <div className="toggle-row">
+            <span className="toggle-row-title">
+              Esperar si solo dicen "Hola"
+              <span className="toggle-row-hint">El bot espera a que digan qué buscan antes de contestar (útil si el número también es personal).</span>
+            </span>
             <label className="switch switch-green">
               <input
                 type="checkbox"
@@ -385,9 +465,61 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
             </label>
           </div>
 
+          <details className="fold">
+            <summary>
+              Ajustes finos del bot<span className="fold-hint">(ya vienen bien configurados)</span>
+            </summary>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, marginTop: 10 }}>
+              <div className="field">
+                <label title="Espera para juntar mensajes cortados antes de responder">Segundos que espera antes de contestar</label>
+                <input
+                  type="number"
+                  min={2}
+                  max={20}
+                  className="input mono-input"
+                  value={behaviorDraft.debounceSeconds}
+                  onChange={(e) => setBehaviorDraft({ ...behaviorDraft, debounceSeconds: Number(e.target.value) })}
+                />
+              </div>
+              <div className="field">
+                <label title="Después de esta cantidad de respuestas, el chat pasa a vos">Respuestas del bot antes de pasarte el chat</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  className="input mono-input"
+                  value={behaviorDraft.maxAutoRepliesPerChat}
+                  onChange={(e) =>
+                    setBehaviorDraft({ ...behaviorDraft, maxAutoRepliesPerChat: Number(e.target.value) })
+                  }
+                />
+              </div>
+              <div className="field">
+                <label title="Un chat que pasó a vos vuelve al bot tras estas horas sin actividad (0 = nunca)">
+                  Horas sin mensajes para que el bot vuelva (0 = nunca)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={720}
+                  className="input mono-input"
+                  value={behaviorDraft.sessionResumeHours}
+                  onChange={(e) =>
+                    setBehaviorDraft({ ...behaviorDraft, sessionResumeHours: Number(e.target.value) })
+                  }
+                />
+              </div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button className="btn btn-sm" onClick={handleSaveBehavior}>
+                Guardar
+              </button>
+            </div>
+          </details>
+
           <form onSubmit={handleAddProtectedContact} style={{ marginTop: 12 }}>
             <label style={{ fontSize: '0.81rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: 6 }}>
-              Contactos personales excluidos ({protectedContacts.length})
+              Números que el bot nunca contesta ({protectedContacts.length})
             </label>
             <div style={{ display: 'flex', gap: 8 }}>
               <input
@@ -409,10 +541,25 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
             </div>
           </form>
 
-          {protectedContacts.length > 0 && (
+          {protectedContacts.length > 8 && (
+            <div style={{ position: 'relative', marginTop: 10 }}>
+              <Search
+                size={13}
+                style={{ position: 'absolute', left: 9, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}
+              />
+              <input
+                className="input"
+                style={{ paddingLeft: 28 }}
+                placeholder="Buscar por nombre o número"
+                value={contactFilter}
+                onChange={(e) => setContactFilter(e.target.value)}
+              />
+            </div>
+          )}
+          {filteredContacts.length > 0 && (
             <div
               style={{
-                maxHeight: 145,
+                maxHeight: 220,
                 overflowY: 'auto',
                 marginTop: 10,
                 border: '1px solid var(--border-subtle)',
@@ -421,7 +568,7 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
                 background: 'var(--bg-input)',
               }}
             >
-              {protectedContacts.slice(0, 30).map((c) => (
+              {filteredContacts.map((c) => (
                 <div
                   key={c.jidOrPhone}
                   style={{
@@ -454,7 +601,7 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
           <div className="card-header">
             <div className="card-title">
               <BellRing size={18} color="#cfa032" />
-              Alertas de Orden al Celular
+              Avisos a tu celular
             </div>
             <button
               className="btn btn-sm btn-gold"
@@ -462,13 +609,51 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
               disabled={testingAlert}
             >
               <BellRing size={14} />
-              {testingAlert ? 'Enviando...' : 'Probar Alerta'}
+              {testingAlert ? 'Enviando...' : 'Mandar aviso de prueba'}
             </button>
+          </div>
+
+          <div
+            style={{
+              background: status.alerts.anyEffective ? 'var(--ok-soft)' : 'var(--danger-soft)',
+              border: `1px solid ${status.alerts.anyEffective ? 'var(--ok-border)' : 'var(--danger-border)'}`,
+              color: status.alerts.anyEffective ? 'var(--ok-text)' : 'var(--danger-text)',
+              borderRadius: 5,
+              padding: '10px 12px',
+              marginBottom: 12,
+              fontSize: '0.8rem',
+            }}
+          >
+            {status.alerts.anyEffective ? (
+              <div style={{ fontWeight: 700 }}>
+                Cuando el bot te pase un chat, te avisa
+                {status.alerts.whatsappGroup.active && settings.whatsappAlertGroupName
+                  ? ` en el grupo "${settings.whatsappAlertGroupName}"`
+                  : status.alerts.directWhatsapp.active
+                  ? ' en tu WhatsApp personal'
+                  : ''}
+                .
+              </div>
+            ) : (
+              <div style={{ display: 'flex', gap: 6, fontWeight: 700 }}>
+                <TriangleAlert size={15} style={{ flexShrink: 0 }} />
+                {status.alerts.warning}
+              </div>
+            )}
+            {status.alerts.notice && (
+              <div style={{ marginTop: 6, fontWeight: 700, color: 'var(--warn-text)' }}>{status.alerts.notice}</div>
+            )}
+            <details style={{ marginTop: 6 }}>
+              <summary style={{ cursor: 'pointer', fontSize: '0.76rem', opacity: 0.85 }}>Ver detalle</summary>
+              <div style={{ marginTop: 4 }}>WhatsApp personal: {status.alerts.directWhatsapp.note}</div>
+              <div>Grupo: {status.alerts.whatsappGroup.note}</div>
+              {settings.ntfyEnabled && <div>App ntfy: {status.alerts.ntfy.note}</div>}
+            </details>
           </div>
 
           <div className="toggle-row">
             <span className="toggle-row-title">
-              Enviar resumen al WhatsApp Personal de Daniel (desde WhatsApp Business)
+              Avisarme también a mi WhatsApp personal
             </span>
             <label className="switch switch-green">
               <input
@@ -484,7 +669,7 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
 
           {settings.directWhatsappAlertEnabled && (
             <div className="field" style={{ marginTop: 10 }}>
-              <label>Numero de WhatsApp Personal donde recibe alertas</label>
+              <label>Tu número personal (donde te llegan las alertas)</label>
               <div style={{ display: 'flex', gap: 8 }}>
                 <input
                   className="input mono-input"
@@ -497,7 +682,7 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
                   onClick={() =>
                     onUpdateSettings({
                       ownerPersonalWhatsapp: ownerPersonalDraft.replace(/[^\d]/g, ''),
-                    }).then(() => showNotice('ok', 'Numero personal de alertas guardado.'))
+                    }).then(() => showNotice('ok', 'Número personal guardado.'))
                   }
                 >
                   Guardar
@@ -508,14 +693,14 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
 
           <div className="field" style={{ marginTop: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <label>Grupo privado en WhatsApp (opcional)</label>
+              <label>Grupo de WhatsApp donde llegan los avisos</label>
               <button
                 className="btn btn-sm"
                 onClick={handleLoadGroups}
                 disabled={loadingGroups || whatsapp.state !== 'connected'}
               >
                 <RefreshCw size={13} />
-                {loadingGroups ? 'Cargando...' : 'Cargar grupos'}
+                {loadingGroups ? 'Buscando...' : 'Buscar mis grupos'}
               </button>
             </div>
 
@@ -551,8 +736,12 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
             )}
           </div>
 
+          <details className="fold" open={settings.ntfyEnabled}>
+            <summary>
+              Otra forma de recibir avisos<span className="fold-hint">(opcional)</span>
+            </summary>
           <div className="toggle-row" style={{ marginTop: 6 }}>
-            <span className="toggle-row-title">Usar tambien app ntfy (opcional para despues)</span>
+            <span className="toggle-row-title">Usar también la app ntfy</span>
             <label className="switch switch-green">
               <input
                 type="checkbox"
@@ -572,6 +761,9 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
                   value={ntfyTopicDraft}
                   onChange={(e) => setNtfyTopicDraft(e.target.value)}
                 />
+                <button className="btn btn-sm" onClick={handleSaveNtfyTopic}>
+                  Guardar
+                </button>
                 <a
                   href={`https://ntfy.sh/${encodeURIComponent(ntfyTopicDraft.trim())}`}
                   target="_blank"
@@ -582,11 +774,25 @@ export const WhatsAppPrivacyView: React.FC<Props> = ({
                   Web <ExternalLink size={12} />
                 </a>
               </div>
+              <div className="field-hint" style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                <span>
+                  {status.ntfyTopicIsPublic
+                    ? 'Este canal de ejemplo es público: cualquiera que lo conozca puede leer tus alertas.'
+                    : 'Quien conozca este nombre puede leer las alertas: no lo compartas.'}
+                </span>
+                <button className="btn btn-sm" onClick={() => setNtfyTopicDraft(newPrivateNtfyTopic())}>
+                  Generar canal privado
+                </button>
+              </div>
             </div>
           )}
+          </details>
 
           <div className="toggle-row" style={{ marginTop: 6 }}>
-            <span className="toggle-row-title">Marcar chat como No leido al transferir</span>
+            <span className="toggle-row-title">
+              Marcar el chat como "no leído" cuando te lo pasa
+              <span className="toggle-row-hint">Así lo ves resaltado en tu WhatsApp.</span>
+            </span>
             <label className="switch switch-green">
               <input
                 type="checkbox"

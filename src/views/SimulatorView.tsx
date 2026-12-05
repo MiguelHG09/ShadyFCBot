@@ -27,7 +27,7 @@ const PRESET_SCENARIOS = [
     personal: false,
   },
   {
-    label: 'Envio a SPS',
+    label: 'Envío a SPS',
     text: 'Hacen envios a San Pedro Sula y que metodos de pago aceptan?',
     personal: false,
   },
@@ -52,7 +52,7 @@ export const SimulatorView: React.FC = () => {
   const [turns, setTurns] = useState<SimTurn[]>([
     {
       role: 'system',
-      text: 'Simulador activo. Escribi un mensaje o selecciona una prueba rapida arriba.',
+      text: 'Escribí como si fueras un cliente, o tocá un ejemplo de arriba. Nada de esto se manda por WhatsApp.',
     },
   ]);
   const [input, setInput] = useState('');
@@ -117,7 +117,7 @@ export const SimulatorView: React.FC = () => {
       } else if (res.decision === 'handoff_order' || res.decision === 'handoff_unknown') {
         nextTurns.push({
           role: 'system',
-          text: `Notificacion enviada a Daniel - Resumen: "${res.orderSummary}"`,
+          text: `En WhatsApp real: te llegaría la alerta y el bot se calla en ese chat hasta que lo atiendas. Resumen: "${res.orderSummary}"`,
         });
       }
 
@@ -160,7 +160,7 @@ export const SimulatorView: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
             <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
               <FlaskConical size={14} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-              Pruebas rapidas:
+              Ejemplos:
             </span>
             {PRESET_SCENARIOS.map((sc) => (
               <button
@@ -192,10 +192,10 @@ export const SimulatorView: React.FC = () => {
               />
               <div>
                 <div style={{ fontSize: '0.88rem', fontWeight: 700 }}>
-                  Simulador ShadyFC
+                  Prueba del bot (no se envía nada)
                 </div>
                 <div style={{ fontSize: '0.72rem', color: '#8f9bb3' }}>
-                  {loading ? 'Escribiendo...' : 'En linea'}
+                  {loading ? 'Escribiendo...' : 'Listo'}
                 </div>
               </div>
             </div>
@@ -215,7 +215,7 @@ export const SimulatorView: React.FC = () => {
                 checked={simulatePersonalSaved}
                 onChange={(e) => setSimulatePersonalSaved(e.target.checked)}
               />
-              Simular Contacto Agendado
+              Como si fuera un contacto de tu agenda
             </label>
           </div>
 
@@ -245,7 +245,7 @@ export const SimulatorView: React.FC = () => {
           >
             <input
               className="input"
-              placeholder="Escribe un mensaje de prueba..."
+              placeholder="Escribí como si fueras un cliente..."
               value={input}
               onChange={(e) => setInput(e.target.value)}
               disabled={loading}
@@ -261,13 +261,13 @@ export const SimulatorView: React.FC = () => {
           <div className="card-header">
             <div className="card-title">
               <ShieldAlert size={17} color="#3b7ff0" />
-              Detalle de Decision
+              Por qué respondió así
             </div>
           </div>
 
           {!inspection ? (
             <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
-              Envia un mensaje para ver que guias aplico y por que.
+              Mandá un mensaje y aquí vas a ver qué guía usó y por qué decidió responder (o pasarte el chat).
             </p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: '0.84rem' }}>
@@ -285,7 +285,7 @@ export const SimulatorView: React.FC = () => {
               </div>
 
               <div>
-                <div className="guide-box-label">Guias Aplicadas</div>
+                <div className="guide-box-label">Guías que usó</div>
                 {inspection.matchedGuideTitles.length === 0 ? (
                   <p style={{ color: 'var(--text-muted)' }}>Ninguna</p>
                 ) : (
@@ -309,7 +309,7 @@ export const SimulatorView: React.FC = () => {
                   }}
                 >
                   <div className="guide-box-label" style={{ color: 'var(--gold-text)' }}>
-                    Resumen enviado al celular de Daniel
+                    Resumen que te llegaría al celular
                   </div>
                   <p style={{ fontWeight: 600, color: 'var(--text-main)' }}>
                     {inspection.orderSummary}

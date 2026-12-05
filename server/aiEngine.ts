@@ -1,7 +1,7 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getSettings, updateSettings } from './db.js';
+import { DEFAULT_ANTHROPIC_MODEL, getSettings, updateSettings } from './db.js';
 import type { AiMode, AppSettings, CloudProvider } from './types.js';
 
 const ROOT_DIR = process.cwd();
@@ -41,6 +41,21 @@ export interface AiEngineStatus {
     validatedAt: string | null;
     message: string;
   };
+}
+
+const CLOUD_TIMEOUT_MS = 45_000;
+const LOCAL_TIMEOUT_MS = 90_000;
+
+/** fetch con limite de tiempo: si el proveedor se cuelga, el mensaje no queda esperando para siempre. */
+async function fetchWithTimeout(url: string, init: RequestInit, ms: number, label: string): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
+  } catch (err) {
+    if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+      throw new Error(`${label} no respondió en ${Math.round(ms / 1000)} s.`);
+    }
+    throw err;
+  }
 }
 
 let llamaProcess: ChildProcess | null = null;
@@ -106,7 +121,18 @@ export function getLlamaBinaryPath(): string {
   return path.join(RUNTIME_LLM_DIR, 'llama-server.exe');
 }
 
-export function listLocalModels(): { name: string; sizeGb: number; fullPath: string }[] {
+// Modelos grandes vienen partidos: "modelo-00001-of-00002.gguf" + "modelo-00002-of-00002.gguf".
+// llama-server carga solo las demas partes si le pasamos la primera (con los nombres originales).
+const SPLIT_GGUF_RE = /-(\d{5})-of-(\d{5})\.gguf$/i;
+
+export interface LocalModelInfo {
+  name: string;
+  sizeGb: number;
+  fullPath: string;
+  missingParts: string[];
+}
+
+export function listLocalModels(): LocalModelInfo[] {
   if (!fs.existsSync(MODELS_DIR)) {
     fs.mkdirSync(MODELS_DIR, { recursive: true });
   }
@@ -127,21 +153,34 @@ export function listLocalModels(): { name: string; sizeGb: number; fullPath: str
     // ignore
   }
 
-  return fs
-    .readdirSync(MODELS_DIR)
-    .filter((f) => f.toLowerCase().endsWith('.gguf') && !f.toLowerCase().endsWith('.part'))
-    .map((name) => {
-      const fullPath = path.join(MODELS_DIR, name);
-      const stat = fs.statSync(fullPath);
-      return {
-        name,
-        sizeGb: Math.round((stat.size / 1024 / 1024 / 1024) * 100) / 100,
-        fullPath,
-      };
+  const result: LocalModelInfo[] = [];
+  for (const name of fs.readdirSync(MODELS_DIR)) {
+    if (!name.toLowerCase().endsWith('.gguf')) continue;
+    const split = name.match(SPLIT_GGUF_RE);
+    if (split && split[1] !== '00001') continue; // las partes 2..N no se eligen por separado
+    const fullPath = path.join(MODELS_DIR, name);
+    let bytes = fs.statSync(fullPath).size;
+    const missingParts: string[] = [];
+    if (split) {
+      const prefix = name.slice(0, name.length - split[0].length);
+      for (let i = 2; i <= Number(split[2]); i++) {
+        const part = `${prefix}-${String(i).padStart(5, '0')}-of-${split[2]}.gguf`;
+        const partPath = path.join(MODELS_DIR, part);
+        if (fs.existsSync(partPath)) bytes += fs.statSync(partPath).size;
+        else missingParts.push(part);
+      }
+    }
+    result.push({
+      name,
+      sizeGb: Math.round((bytes / 1024 / 1024 / 1024) * 100) / 100,
+      fullPath,
+      missingParts,
     });
+  }
+  return result;
 }
 
-export function getSelectedModelInfo(settings: AppSettings): { name: string; fullPath: string } | null {
+export function getSelectedModelInfo(settings: AppSettings): LocalModelInfo | null {
   const models = listLocalModels();
   if (models.length === 0) return null;
   const match = models.find((m) => m.name === settings.localModelFile);
@@ -199,6 +238,12 @@ export async function ensureLocalEngineRunning(): Promise<{ ok: boolean; message
     return {
       ok: false,
       message: 'No hay ningún archivo de modelo (.gguf) dentro de la carpeta /models.',
+    };
+  }
+  if (model.missingParts.length > 0) {
+    return {
+      ok: false,
+      message: `El modelo viene en partes y falta ${model.missingParts.join(', ')} en /models (no cambies los nombres de las partes).`,
     };
   }
 
@@ -288,6 +333,14 @@ export async function ensureLocalEngineRunning(): Promise<{ ok: boolean; message
   };
 }
 
+/** Reinicia llama-server (por ejemplo al elegir otro .gguf en la interfaz). */
+export async function restartLocalEngine(reason: string): Promise<{ ok: boolean; message: string }> {
+  stopLocalEngine(reason);
+  // Dar tiempo a que el proceso anterior libere el puerto y la VRAM
+  await new Promise((r) => setTimeout(r, 1500));
+  return ensureLocalEngineRunning();
+}
+
 export function setGamingState(gameName: string | null): void {
   const prev = activeGameDetected;
   activeGameDetected = gameName;
@@ -328,7 +381,7 @@ async function callCloudProvider(
   const nonSystem = messages.filter((m) => m.role !== 'system');
 
   if (provider === 'anthropic') {
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
+    const res = await fetchWithTimeout('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -336,7 +389,7 @@ async function callCloudProvider(
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: settings.anthropicModel || 'claude-3-5-haiku-latest',
+        model: settings.anthropicModel?.trim() || DEFAULT_ANTHROPIC_MODEL,
         max_tokens: maxTokens,
         temperature: jsonMode ? 0.1 : 0.4,
         system: systemMsg || undefined,
@@ -345,7 +398,7 @@ async function callCloudProvider(
           content: m.content,
         })),
       }),
-    });
+    }, CLOUD_TIMEOUT_MS, 'La API de Claude');
     if (!res.ok) {
       const errBody = await res.text();
       throw new Error(`Error API Claude (${res.status}): ${errBody.slice(0, 180)}`);
@@ -355,13 +408,14 @@ async function callCloudProvider(
   }
 
   if (provider === 'gemini') {
-    const model = settings.geminiModel || 'gemini-2.5-flash';
+    const model = settings.geminiModel?.trim() || 'gemini-2.5-flash';
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model
-    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(url, {
+    )}:generateContent`;
+    // La key va en header (no en la URL) para que no quede en logs ni mensajes de error
+    const res = await fetchWithTimeout(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify({
         systemInstruction: systemMsg ? { parts: [{ text: systemMsg }] } : undefined,
         contents: nonSystem.map((m) => ({
@@ -374,7 +428,7 @@ async function callCloudProvider(
           responseMimeType: jsonMode ? 'application/json' : 'text/plain',
         },
       }),
-    });
+    }, CLOUD_TIMEOUT_MS, 'La API de Gemini');
     if (!res.ok) {
       const errBody = await res.text();
       throw new Error(`Error API Gemini (${res.status}): ${errBody.slice(0, 180)}`);
@@ -386,20 +440,20 @@ async function callCloudProvider(
   }
 
   // OpenAI
-  const res = await fetch('https://api.openai.com/v1/chat/completions', {
+  const res = await fetchWithTimeout('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model: settings.openaiModel || 'gpt-4o-mini',
+      model: settings.openaiModel?.trim() || 'gpt-4o-mini',
       temperature: jsonMode ? 0.1 : 0.4,
       max_tokens: maxTokens,
       response_format: jsonMode ? { type: 'json_object' } : undefined,
       messages,
     }),
-  });
+  }, CLOUD_TIMEOUT_MS, 'La API de OpenAI');
   if (!res.ok) {
     const errBody = await res.text();
     throw new Error(`Error API OpenAI (${res.status}): ${errBody.slice(0, 180)}`);
@@ -412,22 +466,28 @@ async function callLocalLlama(
   settings: AppSettings,
   messages: ChatMessage[],
   jsonMode = false,
-  maxTokens = 650
+  maxTokens = 650,
+  jsonSchema?: Record<string, unknown>
 ): Promise<string> {
   const ready = await ensureLocalEngineRunning();
   if (!ready.ok) {
     throw new Error(ready.message);
   }
-  const res = await fetch(`http://127.0.0.1:${settings.localServerPort}/v1/chat/completions`, {
+  const res = await fetchWithTimeout(`http://127.0.0.1:${settings.localServerPort}/v1/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       messages,
       temperature: jsonMode ? 0.1 : 0.45,
       max_tokens: maxTokens,
-      response_format: jsonMode ? { type: 'json_object' } : undefined,
+      // Con esquema, llama.cpp OBLIGA al modelo a devolver exactamente esos campos y valores
+      response_format: jsonSchema
+        ? { type: 'json_schema', json_schema: { name: 'respuesta', strict: true, schema: jsonSchema } }
+        : jsonMode
+          ? { type: 'json_object' }
+          : undefined,
     }),
-  });
+  }, LOCAL_TIMEOUT_MS, 'El motor GPU local');
   if (!res.ok) {
     const txt = await res.text();
     throw new Error(`Error en motor GPU local (${res.status}): ${txt.slice(0, 180)}`);
@@ -499,6 +559,8 @@ export async function getAiStatus(runLiveValidation = false): Promise<AiEngineSt
     localMessage = 'Falta llama-server.exe en runtime/llm/.';
   } else if (!selected) {
     localMessage = 'Falta archivo de modelo (.gguf) en la carpeta models/.';
+  } else if (selected.missingParts.length > 0) {
+    localMessage = `Falta una parte del modelo en models/: ${selected.missingParts.join(', ')}.`;
   } else if (activeGameDetected && settings.gameDetectorEnabled) {
     localMessage = `En pausa por Modo Gaming (${activeGameDetected}) — 0 MB VRAM.`;
   } else if (serverRunning) {
@@ -559,10 +621,10 @@ export async function getAiStatus(runLiveValidation = false): Promise<AiEngineSt
 
 export async function generateChatCompletion(
   messages: ChatMessage[],
-  options: { jsonMode?: boolean; maxTokens?: number } = {}
+  options: { jsonMode?: boolean; maxTokens?: number; jsonSchema?: Record<string, unknown> } = {}
 ): Promise<{ content: string; engineUsed: 'local' | 'cloud' }> {
   const settings = getSettings();
-  const { jsonMode = false, maxTokens = 650 } = options;
+  const { jsonMode = false, maxTokens = 650, jsonSchema } = options;
   const hasCloudKey = Boolean(getCloudKeyForProvider(settings, settings.cloudProvider));
 
   // Si hay un juego detectado y está en modo local
@@ -581,7 +643,7 @@ export async function generateChatCompletion(
     } catch (cloudErr) {
       // Fallback seguro al motor local si existe para no dejar clientes colgados
       if (fs.existsSync(getLlamaBinaryPath()) && getSelectedModelInfo(settings)) {
-        const content = await callLocalLlama(settings, messages, jsonMode, maxTokens);
+        const content = await callLocalLlama(settings, messages, jsonMode, maxTokens, jsonSchema);
         return { content, engineUsed: 'local' };
       }
       throw cloudErr;
@@ -590,7 +652,7 @@ export async function generateChatCompletion(
 
   // Modo Local por defecto
   try {
-    const content = await callLocalLlama(settings, messages, jsonMode, maxTokens);
+    const content = await callLocalLlama(settings, messages, jsonMode, maxTokens, jsonSchema);
     return { content, engineUsed: 'local' };
   } catch (localErr) {
     if (hasCloudKey) {

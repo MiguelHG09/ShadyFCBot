@@ -89,10 +89,10 @@ export const PersonaHandoffView: React.FC<Props> = ({
                 <span className="choice-card-title">
                   Presentarse como Asistente IA al inicio
                 </span>
-                <span className="tag tag-promo">IA explicita</span>
+                <span className="tag tag-promo">Dice que es IA</span>
               </div>
               <p>
-                Avisa en el primer mensaje que es el asistente rapido de ShadyFC para dudas iniciales y que luego lo atiende Daniel.
+                Avisa en el primer mensaje que es el asistente rapido de ShadyFC para dudas iniciales y que luego lo atiende alguien del equipo.
               </p>
             </div>
           </div>
@@ -109,7 +109,7 @@ export const PersonaHandoffView: React.FC<Props> = ({
             </div>
           ) : (
             <div className="field" style={{ marginTop: 14 }}>
-              <label>Mensaje de presentacion y tono como Asistente IA</label>
+              <label>Mensaje de presentación y tono como asistente</label>
               <textarea
                 className="textarea"
                 style={{ minHeight: 92 }}
@@ -170,11 +170,11 @@ export const PersonaHandoffView: React.FC<Props> = ({
         <div className="card-header">
           <div className="card-title">
             <Handshake size={18} color="#cfa032" />
-            3. Pase con Daniel al detectar intencion de compra
+            3. Pase al equipo al detectar intención de compra
           </div>
           <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
             <Save size={15} />
-            {saving ? 'Guardando...' : 'Guardar Cambios'}
+            {saving ? 'Guardando...' : 'Guardar cambios'}
           </button>
         </div>
 
@@ -196,7 +196,7 @@ export const PersonaHandoffView: React.FC<Props> = ({
 
         {draft.handoffSendBridgeMessage && (
           <div className="field" style={{ marginTop: 12 }}>
-            <label>Frases base e instruccion de cierre</label>
+            <label>Cómo avisa que alguien del equipo sigue la conversación</label>
             <textarea
               className="textarea"
               style={{ minHeight: 84 }}

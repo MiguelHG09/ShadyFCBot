@@ -5,14 +5,14 @@
   "description": "Asistente inteligente de WhatsApp y panel de control estilo Gorgias para ShadyFC",
   "type": "module",
   "scripts": {
-    "dev:server": "node --watch dist-server/index.js",
-    "build:server": "tsc -p tsconfig.server.json && node -e \"require('esbuild').buildSync({entryPoints:['server/index.ts'],bundle:true,platform:'node',target:'node22',format:'cjs',outfile:'dist-server/server.cjs',external:['node:*']})\"",
+    "start": "node dist-server/server.cjs",
+    "build:server": "tsc -p tsconfig.server.json --noEmit && node -e \"require('esbuild').buildSync({entryPoints:['server/main.ts'],bundle:true,platform:'node',target:'node22',format:'cjs',outfile:'dist-server/server.cjs',external:['node:*']})\"",
     "build:ui": "vite build",
     "build": "node scripts/sync-repo-config.cjs && npm run build:server && npm run build:ui",
-    "start": "node dist-server/index.js"
+    "release": "node scripts/release.cjs build"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "^6.7.16",
+    "@whiskeysockets/baileys": "^7.0.2",
     "express": "^4.21.2",
     "lucide-react": "^0.475.0",
     "pino": "^9.6.0",

@@ -13,11 +13,15 @@ import {
   getAllGuides,
   getProtectedContacts,
   getRecentActivityLogs,
+  getTodayActivityStats,
   getRecentSessions,
   getSettings,
   importUserCustomizations,
   isGuideEffectiveNow,
+  isLegacyPublicNtfyTopic,
   MAX_ACTIVE_GUIDES,
+  pauseExampleGuides,
+  pruneActivityLogs,
   removeProtectedContact,
   resetChatSession,
   updateGuide,
@@ -26,6 +30,7 @@ import {
 import {
   ensureLocalEngineRunning,
   getAiStatus,
+  restartLocalEngine,
   stopLocalEngine,
   validateCloudConnection,
 } from './aiEngine.js';
@@ -41,6 +46,7 @@ import {
 import {
   connectWhatsApp,
   disconnectWhatsApp,
+  getAlertChannelsStatus,
   getWhatsAppStatus,
   listMyWhatsAppGroups,
   sendTestDirectOwnerWhatsAppAlert,
@@ -51,12 +57,19 @@ import {
   applyLocalZipBase64Update,
   applyOnlineUpdate,
   checkRemoteGithubVersion,
+  cleanupObsoleteFiles,
   getConfiguredRepoSlug,
   getCurrentAppVersion,
+  isUpdateSigningEnabled,
   scheduleSelfRestart,
+  UpdateVerificationError,
 } from './updater.js';
+import { runSelfTest } from './selfTest.js';
 import {
+  cleanupStaleSleepGuards,
   getWindowsGuardStatus,
+  refreshAutoStartShortcut,
+  setAutoStart,
   scanRunningGamesOnce,
   shutdownWindowsGuards,
   syncGameDetectorLoop,
@@ -65,6 +78,38 @@ import {
 
 const app = express();
 const PORT = Number(process.env.PORT || 3847);
+const ACTIVITY_LOG_RETENTION_DAYS = 90;
+
+// Un error async sin capturar no debe tumbar el bot entero (Node 22 cierra el proceso por defecto)
+process.on('unhandledRejection', (reason) => {
+  console.error('[ShadyFC] Promesa rechazada sin manejar:', reason);
+});
+
+/**
+ * Guardia del panel local: la API no tiene login, asi que solo aceptamos peticiones dirigidas a
+ * 127.0.0.1/localhost (bloquea DNS rebinding) y, si el navegador manda Origin, que sea el propio panel
+ * (bloquea que una pagina web cualquiera dispare acciones como desvincular WhatsApp o instalar updates).
+ */
+const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, '127.0.0.1:5173', 'localhost:5173']);
+app.use((req, res, next) => {
+  const host = String(req.headers.host || '').toLowerCase();
+  if (!ALLOWED_HOSTS.has(host)) {
+    return res.status(403).json({ error: 'Host no permitido.' });
+  }
+  const origin = req.headers.origin;
+  if (origin) {
+    let originHost = '';
+    try {
+      originHost = new URL(origin).host.toLowerCase();
+    } catch {
+      originHost = '';
+    }
+    if (!ALLOWED_HOSTS.has(originHost)) {
+      return res.status(403).json({ error: 'Origen no permitido.' });
+    }
+  }
+  next();
+});
 
 app.use(express.json({ limit: '30mb' }));
 
@@ -82,6 +127,7 @@ if (fs.existsSync(distPublicDir)) {
 app.get('/api/status', async (req, res) => {
   try {
     const validate = req.query.validate === '1';
+    const settings = getSettings();
     const [ai, guides, conflicts] = await Promise.all([
       getAiStatus(validate),
       Promise.resolve(getAllGuides()),
@@ -90,15 +136,20 @@ app.get('/api/status', async (req, res) => {
     res.json({
       appVersion: getCurrentAppVersion(),
       configuredRepo: getConfiguredRepoSlug(),
-      settings: getSettings(),
+      updatesSigned: isUpdateSigningEnabled(),
+      settings,
       ai,
       whatsapp: getWhatsAppStatus(),
+      alerts: getAlertChannelsStatus(),
+      ntfyTopicIsPublic: settings.ntfyEnabled && isLegacyPublicNtfyTopic(settings.ntfyTopic),
       windows: getWindowsGuardStatus(),
       guidesSummary: {
         total: guides.length,
         active: guides.filter((g) => isGuideEffectiveNow(g)).length,
         maxActive: MAX_ACTIVE_GUIDES,
         conflictsCount: conflicts.length,
+        examplesActive: guides.filter((g) => g.isExample && isGuideEffectiveNow(g)).length,
+        examplesTotal: guides.filter((g) => g.isExample).length,
       },
     });
   } catch (err) {
@@ -132,6 +183,14 @@ app.put('/api/settings', async (req, res) => {
       }
       stopLocalEngine('cambio a Modo API Cloud');
       validationNotice = check.message;
+    } else if (
+      updated.aiMode === 'local' &&
+      updated.botEnabled &&
+      prev.localModelFile !== updated.localModelFile &&
+      prev.localModelFile !== ''
+    ) {
+      // Eligió otro .gguf en la interfaz: recargar llama-server con el modelo nuevo
+      void restartLocalEngine('cambio de modelo');
     } else if (updated.aiMode === 'local' && updated.botEnabled) {
       void ensureLocalEngineRunning();
     }
@@ -170,6 +229,38 @@ app.post('/api/ai/validate', async (req, res) => {
 app.post('/api/ai/stop-local', (_req, res) => {
   stopLocalEngine('descarga manual de VRAM');
   res.json({ ok: true });
+});
+
+app.put('/api/windows/autostart', (req, res) => {
+  try {
+    setAutoStart(Boolean(req.body?.enabled));
+    res.json({ ok: true, windows: getWindowsGuardStatus() });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'No se pudo cambiar el inicio automático.' });
+  }
+});
+
+// Revisión rápida (sin efectos): insignia del menú y resumen del Centro de Mando
+app.get('/api/system/health', async (_req, res) => {
+  try {
+    res.json({ items: await runSelfTest({ active: false }), checkedAt: new Date().toISOString() });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'No se pudo revisar el estado.' });
+  }
+});
+
+// Revisión completa: prueba la IA con una pregunta y manda una alerta de prueba
+let selfTestRunning: Promise<unknown> | null = null;
+app.post('/api/system/self-test', async (_req, res) => {
+  if (selfTestRunning) return res.status(409).json({ error: 'Ya hay una revisión en curso.' });
+  try {
+    selfTestRunning = runSelfTest({ active: true });
+    res.json({ items: await selfTestRunning, checkedAt: new Date().toISOString() });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'No se pudo completar la revisión.' });
+  } finally {
+    selfTestRunning = null;
+  }
 });
 
 app.post('/api/windows/scan-games', async (_req, res) => {
@@ -223,6 +314,11 @@ app.put('/api/guides/:id', async (req, res) => {
 app.delete('/api/guides/:id', (req, res) => {
   deleteGuide(req.params.id);
   res.json({ guides: getAllGuides(), conflicts: getActiveConflicts() });
+});
+
+app.post('/api/guides/pause-examples', (_req, res) => {
+  const paused = pauseExampleGuides();
+  res.json({ paused, guides: getAllGuides(), conflicts: getActiveConflicts() });
 });
 
 app.post('/api/conflicts/:id/dismiss', (req, res) => {
@@ -290,7 +386,7 @@ app.post('/api/simulator/chat', async (req, res) => {
         matchedGuideTitles: [],
         orderSummary: '',
         reasonNote:
-          'Bloqueado en 0 ms por Barrera 1 (Contacto Personal Protegido / Chat previo de Daniel). El mensaje ni siquiera llegó a la IA.',
+          'Bloqueado sin pasar por la IA: es un contacto protegido o un chat que ya tenías.',
         engineUsed: 'deterministic',
       });
     }
@@ -314,24 +410,39 @@ app.post('/api/simulator/chat', async (req, res) => {
 });
 
 // WhatsApp endpoints
+const sendError = (res: express.Response, err: unknown, fallback: string) =>
+  res.status(500).json({ error: err instanceof Error ? err.message : fallback });
+
 app.post('/api/whatsapp/connect', async (_req, res) => {
-  const status = await connectWhatsApp();
-  res.json(status);
+  try {
+    res.json(await connectWhatsApp());
+  } catch (err) {
+    sendError(res, err, 'No se pudo iniciar WhatsApp.');
+  }
 });
 
 app.post('/api/whatsapp/disconnect', async (_req, res) => {
-  const status = await disconnectWhatsApp();
-  res.json(status);
+  try {
+    res.json(await disconnectWhatsApp());
+  } catch (err) {
+    sendError(res, err, 'No se pudo pausar WhatsApp.');
+  }
 });
 
 app.post('/api/whatsapp/unlink', async (_req, res) => {
-  const status = await unlinkAndSwitchWhatsAppNumber();
-  res.json(status);
+  try {
+    res.json(await unlinkAndSwitchWhatsAppNumber());
+  } catch (err) {
+    sendError(res, err, 'No se pudo desvincular WhatsApp.');
+  }
 });
 
 app.get('/api/whatsapp/groups', async (_req, res) => {
-  const groups = await listMyWhatsAppGroups();
-  res.json({ groups });
+  try {
+    res.json({ groups: await listMyWhatsAppGroups() });
+  } catch (err) {
+    sendError(res, err, 'No se pudieron cargar los grupos.');
+  }
 });
 
 // Prueba de alertas al celular (WhatsApp Personal directo + ntfy + grupo privado)
@@ -346,27 +457,37 @@ app.post('/api/notifications/test', async (_req, res) => {
   };
 
   const formattedText = formatWhatsAppGroupAlertText(samplePayload);
-  const [directWaSent, ntfyRes, groupSent] = await Promise.all([
-    sendTestDirectOwnerWhatsAppAlert(formattedText),
-    settings.ntfyEnabled
-      ? sendNtfyPushAlert(samplePayload)
-      : Promise.resolve({ ok: false, error: 'ntfy apagado' }),
-    sendTestWhatsAppGroupAlert(formattedText),
-  ]);
+  try {
+    const [direct, ntfyRes, group] = await Promise.all([
+      sendTestDirectOwnerWhatsAppAlert(formattedText),
+      settings.ntfyEnabled
+        ? sendNtfyPushAlert(samplePayload)
+        : Promise.resolve({ ok: false, error: 'ntfy apagado' }),
+      sendTestWhatsAppGroupAlert(formattedText),
+    ]);
 
-  res.json({
-    directWhatsappSent: directWaSent,
-    ntfyOk: ntfyRes.ok,
-    ntfyError: ntfyRes.error || '',
-    whatsappGroupSent: groupSent,
-  });
+    res.json({
+      directWhatsappSent: direct.sent,
+      directWhatsappNote: direct.note,
+      ntfyOk: ntfyRes.ok,
+      ntfyError: ntfyRes.error || '',
+      whatsappGroupSent: group.sent,
+      whatsappGroupNote: group.note,
+      alerts: getAlertChannelsStatus(),
+    });
+  } catch (err) {
+    sendError(res, err, 'No se pudo enviar la alerta de prueba.');
+  }
 });
 
 // Sistema de Actualizaciones Rapidas (sin tocar /models ni /data)
 app.get('/api/system/check-update', async (req, res) => {
-  const repoUrl = req.query.repo ? String(req.query.repo) : undefined;
-  const info = await checkRemoteGithubVersion(repoUrl);
-  res.json(info);
+  try {
+    const repoUrl = req.query.repo ? String(req.query.repo) : undefined;
+    res.json(await checkRemoteGithubVersion(repoUrl));
+  } catch (err) {
+    sendError(res, err, 'No se pudo verificar la actualización.');
+  }
 });
 
 app.get('/api/system/export-backup', (_req, res) => {
@@ -410,7 +531,7 @@ app.post('/api/system/update-zip', async (req, res) => {
     if (!base64Zip) {
       return res.status(400).json({ ok: false, error: 'Selecciona un archivo .zip de actualizacion.' });
     }
-    const result = await applyLocalZipBase64Update(base64Zip);
+    const result = await applyLocalZipBase64Update(base64Zip, { allowUnsigned: req.body?.allowUnsigned === true });
     res.json({
       ok: true,
       newVersion: result.newVersion,
@@ -421,8 +542,32 @@ app.post('/api/system/update-zip', async (req, res) => {
     res.status(400).json({
       ok: false,
       error: err instanceof Error ? err.message : 'Archivo .zip invalido',
+      needsConfirmation: err instanceof UpdateVerificationError && err.unsigned,
     });
   }
+});
+
+// Reiniciar / apagar desde el panel (lo mismo que "Detener ShadyFC.bat", sin ir a la carpeta)
+app.post('/api/system/restart', (_req, res) => {
+  res.json({ ok: true, message: 'Reiniciando ShadyFC...' });
+  scheduleSelfRestart();
+});
+
+app.post('/api/system/shutdown', (_req, res) => {
+  res.json({ ok: true, message: 'ShadyFC se está apagando.' });
+  setTimeout(() => {
+    // El aviso de parada hace que el vigilante no lo vuelva a abrir
+    try {
+      fs.mkdirSync(path.resolve(process.cwd(), 'data'), { recursive: true });
+      fs.writeFileSync(path.resolve(process.cwd(), 'data', 'stop.flag'), 'stop');
+    } catch {
+      // ignore
+    }
+    stopLocalEngine('apagado desde el panel');
+    shutdownWindowsGuards();
+    void disconnectWhatsApp().finally(() => process.exit(0));
+    setTimeout(() => process.exit(0), 3000).unref();
+  }, 500);
 });
 
 // Logs y sesiones
@@ -430,6 +575,7 @@ app.get('/api/activity', (_req, res) => {
   res.json({
     logs: getRecentActivityLogs(60),
     sessions: getRecentSessions(30),
+    today: getTodayActivityStats(),
   });
 });
 
@@ -457,8 +603,31 @@ const server = app.listen(PORT, '127.0.0.1', () => {
   console.log(`  Abierto en: http://127.0.0.1:${PORT}`);
   console.log(`==================================================\n`);
 
+  cleanupStaleSleepGuards();
+  // Restos de versiones anteriores (lanzadores duplicados, compilados viejos) y acceso de inicio
+  try {
+    const removed = cleanupObsoleteFiles();
+    if (removed.length) console.log('[ShadyFC] Archivos viejos eliminados:', removed.join(', '));
+  } catch {
+    // ignore
+  }
+  refreshAutoStartShortcut();
   syncPreventSleepState();
   syncGameDetectorLoop();
+
+  // Los registros guardan mensajes de clientes: no los acumulamos para siempre
+  try {
+    pruneActivityLogs(ACTIVITY_LOG_RETENTION_DAYS);
+  } catch {
+    // ignore
+  }
+  setInterval(() => {
+    try {
+      pruneActivityLogs(ACTIVITY_LOG_RETENTION_DAYS);
+    } catch {
+      // ignore
+    }
+  }, 24 * 3600 * 1000).unref();
 
   const initialSettings = getSettings();
   if (initialSettings.botEnabled && initialSettings.aiMode === 'local') {
@@ -469,7 +638,7 @@ const server = app.listen(PORT, '127.0.0.1', () => {
 
   // Reconectar WhatsApp automáticamente si ya había vinculado QR antes
   if (getWhatsAppStatus().hasSavedSession) {
-    void connectWhatsApp();
+    void connectWhatsApp().catch((err) => console.error('[ShadyFC] No se pudo reconectar WhatsApp:', err));
   }
 });
 

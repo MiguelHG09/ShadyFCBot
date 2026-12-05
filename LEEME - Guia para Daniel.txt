@@ -3,26 +3,71 @@
 ====================================================================
 
 1. CÓMO ABRIR EL PROGRAMA:
-   - Dale doble clic a: "Iniciar ShadyFC (Sin Consola).vbs"
+   - La primera vez: poné el archivo del modelo (.gguf) que te pasamos
+     por Drive dentro de la carpeta "models". (Si lo dejás suelto en la
+     carpeta principal, el programa lo mueve solo.)
+     Si el modelo viene en 2 partes (...-00001-of-00002.gguf y ...-00002-of-00002.gguf),
+     poné las DOS en "models" y no les cambies el nombre.
+   - Dale doble clic a: "Abrir ShadyFC.vbs"
      (También podés darle clic derecho -> Enviar a -> Escritorio para tener tu ícono).
    - Se abrirá la ventana del Panel de Control de ShadyFC. No necesitás instalar nada.
+   - Para que el bot arranque solo cada vez que prendés la PC: en "Ajustes"
+     activá "Abrir ShadyFC solo al prender la PC".
+   - Si el programa se llegara a cerrar por un error, se vuelve a abrir solo.
+
+   ¿ESTÁ TODO FUNCIONANDO?
+   - La pantalla "Inicio" te lo dice arriba en una frase (por ejemplo "El bot está
+     atendiendo tu WhatsApp") y te muestra los chats que esperan tu respuesta.
+   - Para más detalle, mirá la pestaña "Revisión" (a la izquierda): te dice en simple si algo falla y
+     muchas veces tiene un botón que lo arregla. "Prueba completa" además le hace una
+     pregunta real a la IA y te manda una alerta de prueba al celular.
+
+   MODO PRÁCTICA (para empezar tranquilo)
+   - Activá "Modo práctica" abajo a la izquierda: el bot NO le contesta a los clientes,
+     te manda a tu grupo de alertas lo que respondería. Vos contestás normal.
+   - Cuando sus respuestas te convenzan, apagalo y el bot empieza a contestar solo.
 
 2. PROBAR Y AJUSTAR TUS RESPUESTAS PRIMERO:
+   - Las guías que dicen "EJEMPLO" tienen precios inventados y vienen en pausa.
+     Editalas con tus datos reales (al guardar dejan de ser ejemplo) y recién ahí activalas.
    - Entrá a "Guías y Promos": ahí editás tus precios, versiones Fan vs Jugador, envíos y promos del mes.
-   - Entrá a "Tono y Cierre": elegí si querés que responda como equipo de ShadyFC o diciendo que es IA, y escribí tus frases típicas.
-   - Entrá a "Simulador en Vivo": chateá con el bot para comprobar que responda exactamente como te gusta.
+   - Entrá a "Cómo responde": elegí si querés que responda como equipo de ShadyFC o diciendo que es IA, y escribí tus frases típicas.
+   - Entrá a "Probar el bot": chateá con el bot como si fueras un cliente (no se manda nada por WhatsApp).
+   - Si el bot escribe un precio que NO está en tus guías, no lo manda: te pasa el chat para que lo confirmes vos.
 
-3. RECIBIR ALERTAS CON VIBRACIÓN EN TU CELULAR:
-   - Descargá la app gratuita "ntfy" en App Store o Play Store (no pide cuenta ni correo).
-   - Tocá "+" en la app y pegá el código que sale en la pestaña "WhatsApp y Escudo" (ej. shadyfc-hn-9905-alertas).
-   - Cuando un cliente quiera comprar, te vibrará el celular con el resumen y al tocar la notificación te abrirá directo su chat en WhatsApp.
+3. RECIBIR ALERTAS EN TU WHATSAPP PERSONAL:
+   - Creá un grupo de WhatsApp con solo 2 miembros: el número de la tienda y tu número
+     personal (ej. "Alertas ShadyFC"). No lo silencies en tu celular.
+   - En la pestaña "WhatsApp y Alertas" tocá "Buscar mis grupos" y elegí ese grupo.
+   - Apagá "Avisarme también a mi WhatsApp personal" para no recibir cada aviso dos veces
+     (el panel te avisa si quedaron los dos encendidos).
+   - Tocá "Mandar aviso de prueba" para confirmar que te llega al celular.
+   - Te avisa cuando un cliente quiere comprar, cuando pregunta algo que no está en
+     tus guías, cuando manda audio o foto sin texto, y cuando el bot no pudo contestar.
+     El aviso trae el link para abrir directo el chat del cliente.
 
 4. CONECTAR TU WHATSAPP Y DEJAR LA PC BLOQUEADA (Win + L):
-   - En "WhatsApp y Escudo", tocá "Generar QR de Vinculación" y escanealo desde tu celular (Dispositivos vinculados).
-   - Tus grupos, contactos agendados y chats personales están protegidos y el bot jamás les responde.
+   - En "WhatsApp y Alertas", tocá "Conectar WhatsApp" y escaneá el código desde tu celular (Dispositivos vinculados).
+   - Tus grupos, contactos agendados y chats que ya tenías están protegidos y el bot jamás les responde.
+   - Tu número personal tampoco: si le escribís a la tienda desde tu celular, el bot no te contesta.
    - Podés bloquear tu PC con Win + L tranquilo: el monitor se apagará normal pero la PC no entrará a hibernar mientras el bot esté encendido.
-   - Si abrís un juego, el detector automático libera el 100% de tu tarjeta gráfica (RTX 3090) automáticamente.
+   - Si abrís un juego, el bot se pausa solo para liberar tu tarjeta gráfica (se puede apagar en "Ajustes").
+     Si un cliente escribe mientras jugás, te llega la alerta para que lo atiendas vos.
 
-5. SI QUERÉS CERRAR TODO POR COMPLETO:
-   - Dale doble clic a "Detener ShadyFC.bat".
+5. CUANDO VOS RESPONDÉS UN CHAT:
+   - Apenas escribís en un chat, el bot se calla en ese chat.
+   - Si pasan 24 horas sin que vos ni el bot escriban ahí, el bot vuelve a atender ese chat
+     (podés cambiar esas horas en "WhatsApp y Alertas" -> "Ajustes finos del bot").
+   - En "Inicio" -> "Chats" ves qué chats están esperando por vos (resaltados).
+     "Abrir chat" te lleva a esa conversación y "Devolver al bot" hace que vuelva a atenderla.
+
+6. RESPALDOS:
+   - En "Ajustes", "Descargar respaldo" guarda tus guías, tono y ajustes. NO guarda las
+     claves de API: si usás alguna, la volvés a pegar a mano después de restaurar.
+   - "Buscar actualización" (también en Ajustes) instala la versión nueva sin tocar tus datos.
+     Cuando haya una nueva, arriba a la derecha aparece "Instalar versión nueva".
+
+7. SI QUERÉS CERRAR TODO POR COMPLETO:
+   - Tocá "Apagar" abajo a la izquierda del panel (o doble clic en "Detener ShadyFC.bat").
+   - "Reiniciar" (al lado) cierra y vuelve a abrir el programa solo, por si algo se trabó.
 ====================================================================

@@ -2,10 +2,14 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   BookOpenCheck,
   DownloadCloud,
+  Power,
+  RotateCcw,
   FlaskConical,
   LayoutDashboard,
+  ListChecks,
   MessageSquareHeart,
   Moon,
+  Settings,
   ShieldCheck,
   Sun,
 } from 'lucide-react';
@@ -13,25 +17,30 @@ import {
   apiRequest,
   type ActivityLogItem,
   type AppSettings,
+  type ChatSession,
   type GuideCard,
   type GuideConflict,
   type ProtectedContact,
+  type SelfTestItem,
   type UnifiedStatus,
 } from './api';
-import { DashboardView } from './views/DashboardView';
+import { DashboardView, type NavTab } from './views/DashboardView';
 import { GuidesView } from './views/GuidesView';
 import { PersonaHandoffView } from './views/PersonaHandoffView';
 import { WhatsAppPrivacyView } from './views/WhatsAppPrivacyView';
 import { SimulatorView } from './views/SimulatorView';
+import { HealthView } from './views/HealthView';
 
-type TabKey = 'dashboard' | 'guides' | 'persona' | 'whatsapp' | 'simulator';
+type TabKey = NavTab;
 
 const TAB_TITLES: Record<TabKey, string> = {
-  dashboard: 'Centro de Mando',
-  guides: 'Guias y Promos',
-  persona: 'Tono, Transparencia y Cierre',
-  whatsapp: 'WhatsApp, Escudo Personal y Alertas',
-  simulator: 'Simulador en Vivo',
+  dashboard: 'Inicio',
+  guides: 'Guías y Promos',
+  persona: 'Cómo responde el bot',
+  whatsapp: 'WhatsApp y Alertas',
+  simulator: 'Probar el bot',
+  health: 'Revisión',
+  settings: 'Ajustes',
 };
 
 export const App: React.FC = () => {
@@ -41,6 +50,54 @@ export const App: React.FC = () => {
   const [conflicts, setConflicts] = useState<GuideConflict[]>([]);
   const [protectedContacts, setProtectedContacts] = useState<ProtectedContact[]>([]);
   const [logs, setLogs] = useState<ActivityLogItem[]>([]);
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [todayStats, setTodayStats] = useState<{ replied: number; passed: number; total: number } | undefined>();
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [health, setHealth] = useState<SelfTestItem[] | null>(null);
+  const [powerState, setPowerState] = useState<'on' | 'restarting' | 'off'>('on');
+
+  const handleRestart = async () => {
+    if (!window.confirm('¿Reiniciar ShadyFC? El bot vuelve en unos segundos.')) return;
+    setPowerState('restarting');
+    try {
+      await apiRequest('/api/system/restart', { method: 'POST' });
+    } catch {
+      // el servidor ya se estaba cerrando
+    }
+    // Esperar a que vuelva y recargar el panel
+    const started = Date.now();
+    await new Promise((r) => setTimeout(r, 3000));
+    while (Date.now() - started < 90_000) {
+      try {
+        const r = await fetch('/api/status', { cache: 'no-store' });
+        if (r.ok) {
+          window.location.reload();
+          return;
+        }
+      } catch {
+        // todavia reiniciando
+      }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    setPowerState('on');
+    showNotice('error', 'ShadyFC no volvió solo. Abrilo con "Abrir ShadyFC".');
+  };
+
+  const handleShutdown = async () => {
+    if (
+      !window.confirm(
+        '¿Apagar ShadyFC por completo? El bot deja de contestar hasta que lo vuelvas a abrir con "Abrir ShadyFC".'
+      )
+    )
+      return;
+    try {
+      await apiRequest('/api/system/shutdown', { method: 'POST' });
+    } catch {
+      // ignore
+    }
+    setPowerState('off');
+    setTimeout(() => window.close(), 1500);
+  };
   const [notice, setNotice] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateAvailableVer, setUpdateAvailableVer] = useState<string | null>(null);
@@ -77,8 +134,19 @@ export const App: React.FC = () => {
   }, []);
 
   const fetchActivity = useCallback(async () => {
-    const a = await apiRequest<{ logs: ActivityLogItem[] }>('/api/activity');
+    const a = await apiRequest<{
+      logs: ActivityLogItem[];
+      sessions: ChatSession[];
+      today?: { replied: number; passed: number; total: number };
+    }>('/api/activity');
     setLogs(a.logs);
+    setSessions(a.sessions || []);
+    setTodayStats(a.today);
+  }, []);
+
+  const fetchHealth = useCallback(async () => {
+    const h = await apiRequest<{ items: SelfTestItem[] }>('/api/system/health');
+    setHealth(h.items);
   }, []);
 
   const refreshAll = useCallback(
@@ -88,13 +156,21 @@ export const App: React.FC = () => {
         fetchGuides(),
         fetchProtectedContacts(),
         fetchActivity(),
+        fetchHealth().catch(() => {}),
       ]);
     },
-    [fetchStatus, fetchGuides, fetchProtectedContacts, fetchActivity]
+    [fetchStatus, fetchGuides, fetchProtectedContacts, fetchActivity, fetchHealth]
   );
 
+  const initialLoad = useCallback(() => {
+    setLoadError(null);
+    refreshAll(true).catch((err) => {
+      setLoadError(err instanceof Error ? err.message : 'No se pudo conectar con el servidor de ShadyFC.');
+    });
+  }, [refreshAll]);
+
   useEffect(() => {
-    void refreshAll(true);
+    initialLoad();
     // Verificar silenciosamente al abrir si hay update nuevo en GitHub
     apiRequest<{ hasUpdate: boolean; remoteVersion: string | null }>('/api/system/check-update')
       .then((u) => {
@@ -105,11 +181,21 @@ export const App: React.FC = () => {
       .catch(() => {});
 
     const interval = setInterval(() => {
-      void fetchStatus(false);
-      void fetchActivity();
+      if (document.hidden) return; // no consultar mientras la ventana está minimizada
+      fetchStatus(false).catch(() => {});
+      fetchActivity().catch(() => {});
     }, 5000);
-    return () => clearInterval(interval);
-  }, [refreshAll, fetchStatus, fetchActivity]);
+    const healthInterval = setInterval(() => {
+      if (document.hidden) return;
+      fetchHealth().catch(() => {});
+    }, 20000);
+    return () => {
+      clearInterval(interval);
+      clearInterval(healthInterval);
+    };
+  }, [initialLoad, fetchStatus, fetchActivity, fetchHealth]);
+
+  const healthProblems = health ? health.filter((i) => i.status !== 'ok').length : 0;
 
   const handleOneClickUpdate = async () => {
     setCheckingUpdate(true);
@@ -138,7 +224,7 @@ export const App: React.FC = () => {
         body: JSON.stringify({}),
       });
       setUpdateAvailableVer(null);
-      showNotice('ok', `${res.message} Tus guias, tono y modelo siguen intactos.`);
+      showNotice('ok', `${res.message} Tus guías, tono y ajustes siguen intactos.`);
       setTimeout(() => window.location.reload(), 3600);
     } catch (err) {
       showNotice('error', err instanceof Error ? err.message : 'Error verificando actualizacion');
@@ -169,6 +255,35 @@ export const App: React.FC = () => {
     void handleUpdateSettings({ uiTheme: next });
   };
 
+  if (powerState !== 'on') {
+    return (
+      <div
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: '#07090d',
+          color: '#f2eee4',
+          flexDirection: 'column',
+          gap: 12,
+          textAlign: 'center',
+          padding: 20,
+        }}
+      >
+        <img src="/shadyfc-logo.png" alt="ShadyFC" style={{ width: 72, height: 72, borderRadius: '50%' }} />
+        <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.2rem', fontWeight: 700 }}>
+          {powerState === 'restarting' ? 'Reiniciando ShadyFC...' : 'ShadyFC está apagado'}
+        </div>
+        <div style={{ fontSize: '0.9rem', opacity: 0.8, maxWidth: 420 }}>
+          {powerState === 'restarting'
+            ? 'El panel se recarga solo cuando el bot vuelva (unos segundos).'
+            : 'El bot ya no contesta mensajes. Para volver a encenderlo, hacé doble clic en "Abrir ShadyFC". Ya podés cerrar esta ventana.'}
+        </div>
+      </div>
+    );
+  }
+
   if (!status) {
     return (
       <div
@@ -189,8 +304,18 @@ export const App: React.FC = () => {
           style={{ width: 72, height: 72, borderRadius: '50%' }}
         />
         <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.2rem', fontWeight: 700 }}>
-          Cargando ShadyFC...
+          {loadError ? 'No se pudo abrir el panel' : 'Cargando ShadyFC...'}
         </div>
+        {loadError && (
+          <>
+            <div style={{ fontSize: '0.85rem', opacity: 0.8, maxWidth: 420, textAlign: 'center' }}>
+              {loadError}. Si el problema sigue, cerrá con "Detener ShadyFC" y volvé a abrir.
+            </div>
+            <button className="btn btn-sm" onClick={initialLoad}>
+              Reintentar
+            </button>
+          </>
+        )}
       </div>
     );
   }
@@ -198,17 +323,16 @@ export const App: React.FC = () => {
   const { settings, ai, whatsapp, guidesSummary } = status;
 
   const aiTopbarLabel = (() => {
-    if (ai.effectiveMode === 'paused_gaming') return 'Modo Juego';
+    if (ai.effectiveMode === 'paused_gaming') return 'en pausa (juego)';
     if (ai.activeMode === 'local') {
-      if (!ai.local.binaryInstalled) return 'Falta runtime/llm';
-      if (ai.local.availableModels.length === 0) return 'Falta Qwen en /models';
-      if (ai.local.serverRunning) return 'GPU Local Activa';
-      return 'Iniciando GPU...';
+      if (!ai.local.binaryInstalled || ai.local.availableModels.length === 0) return 'falta instalar';
+      if (ai.local.serverRunning) return 'lista';
+      return 'preparándose...';
     }
     if (ai.effectiveMode === 'cloud') {
-      return ai.cloud.hasKey ? 'API Cloud' : 'Falta API Key';
+      return ai.cloud.hasKey ? 'lista (nube)' : 'falta la clave';
     }
-    return 'Sin Motor IA';
+    return 'no disponible';
   })();
 
   return (
@@ -233,7 +357,7 @@ export const App: React.FC = () => {
           >
             <span className="nav-btn-left">
               <LayoutDashboard size={17} />
-              Centro de Mando
+              Inicio
             </span>
           </button>
 
@@ -243,7 +367,7 @@ export const App: React.FC = () => {
           >
             <span className="nav-btn-left">
               <BookOpenCheck size={17} />
-              Guias y Promos
+              Guías y Promos
             </span>
             <span className={`nav-badge ${conflicts.length > 0 ? 'warn' : ''}`}>
               {conflicts.length > 0
@@ -258,7 +382,7 @@ export const App: React.FC = () => {
           >
             <span className="nav-btn-left">
               <MessageSquareHeart size={17} />
-              Tono y Cierre
+              Cómo responde
             </span>
           </button>
 
@@ -268,10 +392,10 @@ export const App: React.FC = () => {
           >
             <span className="nav-btn-left">
               <ShieldCheck size={17} />
-              WhatsApp y Escudo
+              WhatsApp y Alertas
             </span>
-            <span className="nav-badge">
-              {whatsapp.state === 'connected' ? 'ON' : 'QR'}
+            <span className={`nav-badge ${whatsapp.state === 'connected' ? '' : 'warn'}`}>
+              {whatsapp.state === 'connected' ? 'OK' : '!'}
             </span>
           </button>
 
@@ -281,7 +405,30 @@ export const App: React.FC = () => {
           >
             <span className="nav-btn-left">
               <FlaskConical size={17} />
-              Simulador
+              Probar el bot
+            </span>
+          </button>
+
+          <button
+            className={`nav-btn ${activeTab === 'health' ? 'active' : ''}`}
+            onClick={() => setActiveTab('health')}
+          >
+            <span className="nav-btn-left">
+              <ListChecks size={17} />
+              Revisión
+            </span>
+            <span className={`nav-badge ${healthProblems > 0 ? 'warn' : ''}`}>
+              {health ? (healthProblems > 0 ? `! ${healthProblems}` : 'OK') : '...'}
+            </span>
+          </button>
+
+          <button
+            className={`nav-btn ${activeTab === 'settings' ? 'active' : ''}`}
+            onClick={() => setActiveTab('settings')}
+          >
+            <span className="nav-btn-left">
+              <Settings size={17} />
+              Ajustes
             </span>
           </button>
         </nav>
@@ -290,14 +437,18 @@ export const App: React.FC = () => {
           <div className="master-power-card">
             <div>
               <div className="master-power-title">
-                {settings.botEnabled ? 'Bot Encendido' : 'Bot en Pausa'}
+                {settings.botEnabled ? 'Bot encendido' : 'Bot apagado'}
               </div>
               <div className="master-power-sub">
                 {settings.botEnabled
                   ? ai.pausedByGame
-                    ? `Juego: ${ai.pausedByGame}`
-                    : 'Activo'
-                  : 'Apagado'}
+                    ? `En pausa: ${ai.pausedByGame}`
+                    : whatsapp.state !== 'connected'
+                      ? 'Esperando WhatsApp'
+                      : settings.practiceMode
+                        ? 'En práctica: no envía'
+                        : 'Contestando'
+                  : 'No contesta a nadie'}
               </div>
             </div>
             <label className="switch switch-green">
@@ -305,6 +456,30 @@ export const App: React.FC = () => {
                 type="checkbox"
                 checked={settings.botEnabled}
                 onChange={(e) => handleUpdateSettings({ botEnabled: e.target.checked })}
+              />
+              <span className="switch-track" />
+            </label>
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+            <button className="btn btn-sm" style={{ flex: 1, justifyContent: 'center' }} onClick={handleRestart} title="Reinicia el programa (por ejemplo después de copiar una versión nueva)">
+              <RotateCcw size={13} />
+              Reiniciar
+            </button>
+            <button className="btn btn-sm btn-danger" style={{ flex: 1, justifyContent: 'center' }} onClick={handleShutdown} title="Apaga ShadyFC por completo (igual que Detener ShadyFC)">
+              <Power size={13} />
+              Apagar
+            </button>
+          </div>
+          <div className="master-power-card" style={{ marginTop: 8 }} title="El bot no le contesta a los clientes: te manda a tus alertas lo que respondería">
+            <div>
+              <div className="master-power-title">Modo práctica</div>
+              <div className="master-power-sub">{settings.practiceMode ? 'Sugiere, no envía' : 'Apagado'}</div>
+            </div>
+            <label className="switch switch-green">
+              <input
+                type="checkbox"
+                checked={settings.practiceMode}
+                onChange={(e) => handleUpdateSettings({ practiceMode: e.target.checked })}
               />
               <span className="switch-track" />
             </label>
@@ -330,33 +505,39 @@ export const App: React.FC = () => {
                     : 'warn'
                 }`}
               />
-              IA: {aiTopbarLabel}
-            </span>
-
-            <span className="status-chip">
-              <span
-                className={`status-dot ${whatsapp.state === 'connected' ? 'ok' : 'warn'}`}
-              />
-              WhatsApp: {whatsapp.state === 'connected' ? `+${whatsapp.connectedPhone}` : 'Sin Vincular'}
+              Asistente: {aiTopbarLabel}
             </span>
 
             <button
-              className={`btn btn-sm ${updateAvailableVer ? 'btn-gold' : ''}`}
-              onClick={handleOneClickUpdate}
-              disabled={checkingUpdate}
-              title="Verificar y descargar actualizaciones desde GitHub sin perder tus guias ni ajustes"
+              className="status-chip status-chip-btn"
+              onClick={() => setActiveTab('whatsapp')}
+              title="Ver la conexión de WhatsApp"
             >
-              <DownloadCloud size={14} />
-              {checkingUpdate
-                ? 'Actualizando...'
-                : updateAvailableVer
-                ? `Actualizar a v${updateAvailableVer}`
-                : 'Actualizar'}
+              <span
+                className={`status-dot ${whatsapp.state === 'connected' ? 'ok' : 'warn'}`}
+              />
+              WhatsApp: {whatsapp.state === 'connected' ? 'conectado' : 'no conectado'}
             </button>
 
-            <button className="btn btn-sm" onClick={toggleTheme} title="Cambiar tema visual">
+            {updateAvailableVer && (
+              <button
+                className="btn btn-sm btn-gold"
+                onClick={handleOneClickUpdate}
+                disabled={checkingUpdate}
+                title="Instala la versión nueva sin perder tus guías ni ajustes"
+              >
+                <DownloadCloud size={14} />
+                {checkingUpdate ? 'Instalando...' : `Instalar versión nueva (v${updateAvailableVer})`}
+              </button>
+            )}
+
+            <button
+              className="btn btn-sm"
+              onClick={toggleTheme}
+              title={theme === 'dark' ? 'Cambiar a fondo claro' : 'Cambiar a fondo oscuro'}
+              aria-label={theme === 'dark' ? 'Cambiar a fondo claro' : 'Cambiar a fondo oscuro'}
+            >
               {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
-              {theme === 'dark' ? 'Modo Claro' : 'Modo Oscuro'}
             </button>
           </div>
         </header>
@@ -375,10 +556,15 @@ export const App: React.FC = () => {
             </div>
           )}
 
-          {activeTab === 'dashboard' && (
+          {(activeTab === 'dashboard' || activeTab === 'settings') && (
             <DashboardView
+              key={activeTab}
+              section={activeTab === 'dashboard' ? 'home' : 'settings'}
+              todayStats={todayStats}
               status={status}
               logs={logs}
+              sessions={sessions}
+              health={health}
               onUpdateSettings={handleUpdateSettings}
               onRefreshAll={refreshAll}
               onNavigate={setActiveTab}
@@ -420,6 +606,16 @@ export const App: React.FC = () => {
           )}
 
           {activeTab === 'simulator' && <SimulatorView />}
+
+          {activeTab === 'health' && (
+            <HealthView
+              health={health}
+              onRefreshHealth={fetchHealth}
+              onRefreshAll={refreshAll}
+              onNavigate={setActiveTab}
+              showNotice={showNotice}
+            />
+          )}
         </div>
       </main>
     </div>

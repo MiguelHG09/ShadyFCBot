@@ -7,6 +7,7 @@ export type GuideCategory = 'productos' | 'precios' | 'envios' | 'pagos' | 'prom
 
 export interface AppSettings {
   botEnabled: boolean;
+  practiceMode: boolean;
   agentRoleMode: 'front_desk' | 'sales_assistant';
   aiMode: AiMode;
   localModelFile: string;
@@ -32,6 +33,7 @@ export interface AppSettings {
   silenceOnBareGreeting: boolean;
   debounceSeconds: number;
   maxAutoRepliesPerChat: number;
+  sessionResumeHours: number;
   transparencyMode: TransparencyMode;
   teamModePrompt: string;
   aiIntroTemplate: string;
@@ -49,6 +51,7 @@ export interface AppSettings {
   ntfyServerUrl: string;
   ntfyTopic: string;
   updateRepoUrl: string;
+  updateAccessToken: string;
 }
 
 export interface GuideCard {
@@ -64,6 +67,7 @@ export interface GuideCard {
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
+  isExample: boolean;
 }
 
 export interface GuideConflict {
@@ -98,16 +102,60 @@ export interface ActivityLogItem {
     | 'handoff_unknown'
     | 'ignored_personal'
     | 'ignored_ambiguous'
-    | 'ignored_takeover';
+    | 'ignored_takeover'
+    | 'ignored_media'
+    | 'handoff_media'
+    | 'practice'
+    | 'failed';
   matchedGuides: string[];
   outgoingText: string;
   engineUsed: string;
   reasonNote: string;
 }
 
+export interface ChatSession {
+  chatId: string;
+  customerName: string;
+  customerPhone: string;
+  classification: 'unknown' | 'store_customer' | 'personal_ignored';
+  status: 'bot_active' | 'handoff_pending' | 'owner_takeover' | 'ignored';
+  autoRepliesCount: number;
+  hasSentIntro: boolean;
+  lastSummary: string;
+  updatedAt: string;
+}
+
+export interface AlertChannelState {
+  active: boolean;
+  note: string;
+}
+
+export interface AlertChannelsStatus {
+  directWhatsapp: AlertChannelState;
+  whatsappGroup: AlertChannelState;
+  ntfy: AlertChannelState;
+  anyEffective: boolean;
+  warning: string;
+  notice: string;
+}
+
+export type SelfTestFix =
+  | { label: string; type: 'navigate'; tab: 'guides' | 'whatsapp' | 'persona' }
+  | { label: string; type: 'request'; method: 'POST' | 'PUT'; url: string; body?: Record<string, unknown> };
+
+export interface SelfTestItem {
+  id: string;
+  group: 'conexion' | 'respuestas' | 'avisos' | 'sistema';
+  label: string;
+  status: 'ok' | 'warn' | 'fail';
+  detail: string;
+  fix?: SelfTestFix;
+}
+
 export interface UnifiedStatus {
   appVersion?: string;
   configuredRepo?: string;
+  updatesSigned?: boolean;
   settings: AppSettings;
   ai: {
     activeMode: AiMode;
@@ -140,7 +188,11 @@ export interface UnifiedStatus {
     hasSavedSession: boolean;
     lastError: string;
   };
+  alerts: AlertChannelsStatus;
+  ntfyTopicIsPublic: boolean;
   windows: {
+    autoStartSupported: boolean;
+    autoStartEnabled: boolean;
     preventSleepActive: boolean;
     gameDetectorEnabled: boolean;
     detectedGame: string | null;
@@ -151,6 +203,8 @@ export interface UnifiedStatus {
     active: number;
     maxActive: number;
     conflictsCount: number;
+    examplesActive: number;
+    examplesTotal: number;
   };
 }
 
@@ -159,8 +213,13 @@ export async function apiRequest<T>(url: string, options?: RequestInit): Promise
     headers: { 'Content-Type': 'application/json' },
     ...options,
   });
-  const data = await res.json();
-  if (!res.ok) {
+  let data: any = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (!res.ok || data === null) {
     throw new Error(data?.error || data?.message || `Error HTTP ${res.status}`);
   }
   return data as T;

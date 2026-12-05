@@ -73,6 +73,7 @@ export async function sendNtfyPushAlert(
       method: 'POST',
       headers,
       body,
+      signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) {
       return { ok: false, error: `Servidor ntfy respondió HTTP ${res.status}` };

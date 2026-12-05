@@ -5,3 +5,7 @@ models/*.part
 runtime/
 Entrega_Drive/
 *.log
+*.pem
+_to_delete/
+# Documentos personales que no son parte del programa
+*.pdf
